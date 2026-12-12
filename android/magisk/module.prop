@@ -1,0 +1,6 @@
+id=mirc_bridge
+name=MiRC Bridge
+version=0.1
+versionCode=1
+author=local
+description=Installs MiRC Bridge as a priv-app with BLUETOOTH_PRIVILEGED for the Xiaomi remote voice test.

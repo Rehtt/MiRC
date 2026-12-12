@@ -1,0 +1,11 @@
+{
+  "name": "MiRC Receiver",
+  "identifier": "local.mirc.receiver",
+  "version": "0.1.0",
+  "out": "build",
+  "macos": {
+    "infoPlist": {
+      "NSSpeechRecognitionUsageDescription": "把遥控器语音键说的话识别成文字并输入"
+    }
+  }
+}
