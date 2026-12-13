@@ -1,7 +1,7 @@
 {
   "name": "MiRC Receiver",
   "identifier": "local.mirc.receiver",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "out": "build",
   "macos": {
     "infoPlist": {

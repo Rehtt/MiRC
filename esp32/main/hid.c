@@ -13,6 +13,7 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 #include "hid.h"
+#include "battery.h"
 #include "key_reports.h"
 #include "relay.h"
 
@@ -20,7 +21,8 @@ static const char *TAG = "mirc-hid";
 
 static const uint8_t hid_info[] = {0x11, 0x01, 0x00, 0x02}; /* HID 1.11, no country, normally connectable */
 static const uint8_t pnp_id[] = {0x02, 0x3A, 0x30, 0x01, 0x00, 0x00, 0x01}; /* USB VID 0x303A, PID 1, v1.0 */
-static const uint8_t battery_level[] = {100};
+static uint8_t battery_level = BATTERY_UNKNOWN;
+static uint16_t battery_handle;
 static const uint8_t kb_ref[] = {0x01, 0x01};  /* report ID 1, input */
 static const uint8_t cc_ref[] = {0x02, 0x01};  /* report ID 2, input */
 static uint8_t protocol_mode = 0x01;           /* report protocol */
@@ -40,7 +42,7 @@ struct blob {
 static const struct blob b_report_map = {report_map, sizeof(report_map)};
 static const struct blob b_hid_info = {hid_info, sizeof(hid_info)};
 static const struct blob b_pnp_id = {pnp_id, sizeof(pnp_id)};
-static const struct blob b_battery = {battery_level, sizeof(battery_level)};
+static const struct blob b_battery = {&battery_level, sizeof(battery_level)};
 static const struct blob b_kb_ref = {kb_ref, sizeof(kb_ref)};
 static const struct blob b_cc_ref = {cc_ref, sizeof(cc_ref)};
 static const struct blob b_kb = {kb_report, sizeof(kb_report)};
@@ -54,6 +56,7 @@ static int access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx
     case BLE_GATT_ACCESS_OP_READ_CHR:
     case BLE_GATT_ACCESS_OP_READ_DSC:
         if (b == NULL) return BLE_ATT_ERR_READ_NOT_PERMITTED;
+        if (b == &b_battery && battery_level == BATTERY_UNKNOWN) return BLE_ATT_ERR_UNLIKELY;
         return os_mbuf_append(ctxt->om, b->data, b->len) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     case BLE_GATT_ACCESS_OP_WRITE_CHR:
         /* Protocol Mode and HID Control Point: accept and ignore (we only do report mode). */
@@ -103,7 +106,7 @@ static const struct ble_gatt_svc_def services[] = {
         .uuid = BLE_UUID16_DECLARE(0x180F),
         .characteristics = (struct ble_gatt_chr_def[]){
             {.uuid = BLE_UUID16_DECLARE(0x2A19), .access_cb = access, .arg = (void *)&b_battery,
-             .flags = BLE_GATT_CHR_F_READ},
+             .val_handle = &battery_handle, .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY},
             {0},
         },
     },
@@ -190,6 +193,19 @@ static void send_reports(void)
     if ((kb_due && kb_dirty) || (cc_due && cc_dirty)) {
         ble_npl_callout_reset(&report_retry, ble_npl_time_ms_to_ticks32(10));
     }
+}
+
+uint8_t hid_battery_level(void)
+{
+    return battery_level;
+}
+
+void hid_battery(uint8_t level)
+{
+    if (battery_level == level) return;
+    battery_level = level;
+    if (level <= 100) ble_gatts_chr_updated(battery_handle);
+    relay_battery(level);
 }
 
 static void on_report_retry(struct ble_npl_event *ev)

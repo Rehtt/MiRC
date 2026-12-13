@@ -127,11 +127,36 @@ static void hid_event(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *p)
     }
 }
 
+static uint8_t battery = BATTERY_UNKNOWN;
+
+static void report_battery(void)
+{
+    if (!hfp_connected || battery > 100) return;
+    // Apple's HFP extension has ten steps. Keep the exact value for MiRC Receiver.
+    unsigned step = battery ? (battery - 1) / 10 : 0;
+    esp_err_t err = esp_hf_client_send_iphoneaccev(step, false);
+    ESP_LOGI(TAG, "HFP battery step=%u queued=%d", step, err == ESP_OK);
+}
+
+void battery_update(uint8_t level)
+{
+    if (battery == level) return;
+    battery = level;
+    receiver_battery(level);
+    report_battery();
+}
+
 static void hf_event(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t *p)
 {
     if (event == ESP_HF_CLIENT_CONNECTION_STATE_EVT) {
         hfp_connected = p->conn_stat.state == ESP_HF_CLIENT_CONNECTION_STATE_SLC_CONNECTED;
         ESP_LOGI(TAG, "HFP state=%d", p->conn_stat.state);
+        if (hfp_connected && esp_hf_client_send_xapl("303A-0001-0400",
+                ESP_HF_CLIENT_XAPL_FEAT_BATTERY_REPORT) == ESP_OK) {
+            report_battery();
+        }
+    } else if (event == ESP_HF_CLIENT_AT_RESPONSE_EVT) {
+        ESP_LOGI(TAG, "HFP AT response=%d", p->at_response.code);
     } else if (event == ESP_HF_CLIENT_AUDIO_STATE_EVT) {
         mic_active = p->audio_stat.state == ESP_HF_CLIENT_AUDIO_STATE_CONNECTED_MSBC;
         audio_state(p);

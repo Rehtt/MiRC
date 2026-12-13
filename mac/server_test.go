@@ -227,6 +227,23 @@ func TestServeMacSpeech(t *testing.T) {
 
 // BLE type bytes differ from TCP. One notification can hold several audio
 // frames, including a partial final batch before key-up.
+func TestRemoteBattery(t *testing.T) {
+	for _, peer := range []string{"MiRC Relay", "MiRC HFP"} {
+		var levels []int
+		srv := server{out: &jitter{}, notify: func(st status) {
+			levels = append(levels, st.battery)
+		}}
+		packets := make(chan []byte, 8)
+		for _, packet := range [][]byte{{6, 100}, {6, 101}, {6, 42, 1}, {6, 0}, {6, 0xff}, {6, 75}, nil} {
+			packets <- packet
+		}
+		srv.serveRelay(peer, packets)
+		if !slices.Equal(levels, []int{-1, 100, 0, -1, 75, -1}) {
+			t.Errorf("%s battery updates: %v", peer, levels)
+		}
+	}
+}
+
 func TestRelayBatchAndDisconnect(t *testing.T) {
 	var speech fakeSpeech
 	var keys []bool

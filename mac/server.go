@@ -36,6 +36,7 @@ const (
 type status struct {
 	connected      bool
 	peer           string
+	battery        int // remote percentage, -1 if unavailable
 	voice          bool
 	recognizing    bool
 	macRecognizing int
@@ -278,7 +279,7 @@ func (s *server) serve(c net.Conn) {
 // Both transports own the same decoder, held keys and speech session exclusively.
 func (s *server) receive(peer string, read func() (byte, []byte, error)) {
 	logInfo("已连接 %s", peer)
-	s.update(func(st *status) { st.connected, st.peer = true, peer })
+	s.update(func(st *status) { st.connected, st.peer, st.battery = true, peer, -1 })
 
 	var keys keyState
 	onKey := func(u byte, down bool) {
@@ -297,7 +298,7 @@ func (s *server) receive(peer string, read func() (byte, []byte, error)) {
 		}
 		keys.releaseAll(onKey)
 		s.out.flush()
-		s.update(func(st *status) { st.connected, st.voice = false, false })
+		s.update(func(st *status) { st.connected, st.voice, st.battery = false, false, -1 })
 		logInfo("已断开 %s", peer)
 	}()
 

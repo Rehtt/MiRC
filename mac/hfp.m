@@ -11,6 +11,8 @@ void enqueueHFP(NSData *packet);
 @property(strong) NSData *outgoing;
 @property(strong) NSTimer *timer;
 @property BOOL active;
+@property BOOL legacy;
+@property BOOL sentHello;
 @property int waiting;
 @end
 
@@ -23,6 +25,9 @@ void enqueueHFP(NSData *packet);
     _buffer = nil;
     _outgoing = nil;
     if (_active) enqueueHFP(nil);
+    // Older firmware closes the channel on MiRC/2. Retry once with MiRC/1.
+    _legacy = _sentHello && !_active && !_legacy;
+    _sentHello = NO;
     _active = NO;
 }
 
@@ -48,10 +53,12 @@ void enqueueHFP(NSData *packet);
 
 - (void)rfcommChannelOpenComplete:(IOBluetoothRFCOMMChannel *)channel status:(IOReturn)status {
     if (channel != _channel) return;
-    static char hello[] = "MiRC/1";
+    static char hello[][7] = {"MiRC/2", "MiRC/1"};
     if (status != kIOReturnSuccess ||
-        [channel writeAsync:hello length:sizeof(hello)-1 refcon:NULL] != kIOReturnSuccess) {
+        [channel writeAsync:hello[_legacy ? 1 : 0] length:sizeof(hello[0])-1 refcon:NULL] != kIOReturnSuccess) {
         [self disconnect];
+    } else {
+        _sentHello = YES;
     }
 }
 
@@ -78,7 +85,7 @@ void enqueueHFP(NSData *packet);
                 return;
             }
             _active = YES;
-        } else if (!n || p[1] < 1 || (p[1] > 3 && !(p[1] == 5 && n == 3))) {
+        } else if (!n || p[1] < 1 || (p[1] > 3 && !(p[1] == 5 && n == 3) && !(p[1] == 6 && n == 2))) {
             [self disconnect];
             return;
         }

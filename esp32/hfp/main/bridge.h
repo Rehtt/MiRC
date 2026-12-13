@@ -2,8 +2,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_hf_client_api.h"
+#include "battery.h"
 
 void remote_init(void);
+void battery_update(uint8_t level);
+void receiver_battery(uint8_t level);
 void send_keys(const uint8_t keys[8]);
 void audio_init(void);
 void audio_state(const esp_hf_client_cb_param_t *param);

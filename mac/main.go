@@ -159,6 +159,7 @@ func main() {
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(func() {
 		stateItem := &mygo.MenuItem{ID: "state", Label: "等待连接", Disabled: true}
+		batteryItem := &mygo.MenuItem{ID: "battery", Label: "遥控器电量未知", Disabled: true, Hidden: true}
 		var relayItem, hfpItem *mygo.MenuItem
 		relayItem = &mygo.MenuItem{Label: "启用 MiRC Relay 蓝牙中继", Type: mygo.MenuItemCheckbox,
 			Checked: relayEnabled() && !hfpEnabled(),
@@ -181,7 +182,7 @@ func main() {
 		keyItem := &mygo.MenuItem{ID: "key", Label: "最近按键：无", Disabled: true}
 		voiceItem := &mygo.MenuItem{ID: "voice", Label: "最近语音：无", Disabled: true}
 		items := []*mygo.MenuItem{
-			stateItem, keyItem, voiceItem,
+			stateItem, batteryItem, keyItem, voiceItem,
 			mygo.Separator(),
 			{Label: "音频输出 " + devName, Disabled: true},
 		}
@@ -261,6 +262,13 @@ func main() {
 			rep.event(u, a, down)
 		}
 		srv.notify = func(st status) {
+			bt := st.connected && (st.peer == "MiRC HFP" || st.peer == "MiRC Relay")
+			batteryItem.SetVisible(bt)
+			if bt && st.battery >= 0 {
+				batteryItem.SetLabel(fmt.Sprintf("遥控器电量 %d%%", st.battery))
+			} else {
+				batteryItem.SetLabel("遥控器电量未知")
+			}
 			switch {
 			case st.connected && st.voice:
 				stateItem.SetLabel("正在收音 " + st.peer)

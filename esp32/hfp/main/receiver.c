@@ -9,7 +9,9 @@
 
 #define RECEIVER_CHANNEL 17
 static const char *TAG = "receiver";
-static const char hello[] = "MiRC/1";
+static const char hello[] = "MiRC/";
+static bool battery_enabled;
+static uint8_t battery = BATTERY_UNKNOWN;
 static uint32_t channel;
 static bool opened, active, busy, congested;
 static size_t matched, pending;
@@ -75,6 +77,12 @@ bool receiver_send(uint8_t type, const uint8_t *data, uint8_t len)
     return active;
 }
 
+void receiver_battery(uint8_t level)
+{
+    battery = level;
+    if (battery_enabled) receiver_send(BATTERY_MESSAGE, &battery, 1);
+}
+
 static void spp_event(esp_spp_cb_event_t event, esp_spp_cb_param_t *p)
 {
     switch (event) {
@@ -116,16 +124,21 @@ static void spp_event(esp_spp_cb_event_t event, esp_spp_cb_param_t *p)
                 }
                 continue;
             }
-            if (byte != hello[matched++]) {
+            if (matched < sizeof(hello) - 1 && byte == hello[matched]) {
+                matched++;
+                continue;
+            }
+            if (matched != sizeof(hello) - 1 || (byte != '1' && byte != '2')) {
                 abort_receiver();
                 break;
             }
-            if (matched == sizeof(hello) - 1) {
-                send_keys((uint8_t[8]){0}); // Release HID before acknowledging takeover.
-                active = true;
-                if (!receiver_send(4, NULL, 0)) break;
-                ESP_LOGI(TAG, "receiver active");
-            }
+            send_keys((uint8_t[8]){0}); // Release HID before acknowledging takeover.
+            active = true;
+            if (!receiver_send(4, NULL, 0)) break;
+            // Older receivers disconnect on unknown message types.
+            battery_enabled = byte == '2';
+            receiver_battery(battery);
+            ESP_LOGI(TAG, "receiver active v%c", byte);
         }
         break;
     case ESP_SPP_WRITE_EVT:

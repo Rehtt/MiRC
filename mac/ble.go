@@ -127,6 +127,16 @@ func (s *server) serveRelay(peer string, packets <-chan []byte) {
 				if len(body)%60 == 0 {
 					audio = body
 				}
+			case 6:
+				if len(body) == 1 && (body[0] <= 100 || body[0] == 0xff) {
+					level := int(body[0])
+					if level == 0xff {
+						level = -1
+					} else {
+						logInfo("遥控器电量 %d%%", level)
+					}
+					s.update(func(st *status) { st.battery = level })
+				}
 			}
 		}
 		frame := audio[:60]

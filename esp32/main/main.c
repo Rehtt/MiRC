@@ -21,6 +21,7 @@
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
 #include "hid.h"
+#include "battery.h"
 #include "hid_keymap.h"
 #include "relay.h"
 
@@ -40,6 +41,7 @@ static uint16_t conn = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t cccds[MAX_CCCDS];
 static int cccd_count, cccd_next;
 static bool ready;
+static int64_t battery_due;
 
 /* Mic state: one write in flight at a time, like the Android bridge. */
 static bool mic_wanted, mic_open, mic_writing, mic_sent_value;
@@ -215,11 +217,42 @@ static void sync_mic(void)
     else if (rc != 0) ESP_LOGW(TAG, "开麦写入请求未发出 rc=%d", rc);
 }
 
+static void set_battery(const uint8_t *p, int n)
+{
+    if (n != 1 || p[0] > 100) {
+        hid_battery(BATTERY_UNKNOWN);
+        return;
+    }
+    ESP_LOGI(TAG, "遥控器电量 %u%%", p[0]);
+    hid_battery(p[0]);
+}
+
+static int on_battery(uint16_t c, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+{
+    if (c != conn || !ready) return 0;
+    if (err->status == 0 && OS_MBUF_PKTLEN(attr->om) == 1) {
+        set_battery(attr->om->om_data, 1);
+    } else {
+        hid_battery(BATTERY_UNKNOWN);
+    }
+    return 0;
+}
+
+static void read_battery(void)
+{
+    battery_due = esp_timer_get_time() + BATTERY_REFRESH_US;
+    int rc = ble_gattc_read(conn, BATTERY_HANDLE, on_battery, NULL);
+    if (rc != 0) ESP_LOGW(TAG, "读取电量请求未发出 rc=%d", rc);
+}
+
 static void on_notify(uint16_t handle, const uint8_t *p, int n)
 {
     if (handle == KEY_HANDLE && n == 8) {
         log_hex("按键", p, n);
         relay_key(p);
+        if (battery_due && esp_timer_get_time() >= battery_due && !mic_wanted) read_battery();
+    } else if (handle == BATTERY_HANDLE) {
+        set_battery(p, n);
     } else if (handle == VOICE_CONTROL_HANDLE && n == 20) {
         bool on = p[0] == 1;
         if (on) {
@@ -253,6 +286,7 @@ static void subscribe_next(void)
     if (cccd_next >= cccd_count) {
         ready = true;
         ESP_LOGI(TAG, "遥控器就绪，已订阅 %d 个通知", cccd_count);
+        read_battery();
         return;
     }
     static const uint8_t enable[2] = {0x01, 0x00};
@@ -280,6 +314,7 @@ static int on_dsc(uint16_t c, const struct ble_gatt_error *err, uint16_t chr_val
     char list[MAX_CCCDS * 7 + 1] = {0};
     for (int i = 0; i < cccd_count; i++) sprintf(list + i * 7, "0x%04X ", cccds[i]);
     ESP_LOGI(TAG, "找到 CCCD：%s", list);
+    if (cccd_count < MAX_CCCDS) cccds[cccd_count++] = BATTERY_CCCD;
     cccd_next = 0;
     subscribe_next();
     return 0;
@@ -430,6 +465,8 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             relay_key(released);
         }
         conn = BLE_HS_CONN_HANDLE_NONE;
+        battery_due = 0;
+        hid_battery(BATTERY_UNKNOWN);
         ready = mic_wanted = mic_open = mic_writing = false;
         mic_tries = 0;
         ble_npl_callout_stop(&mic_retry);

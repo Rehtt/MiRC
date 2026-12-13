@@ -3,6 +3,7 @@
 #include "esp_gattc_api.h"
 #include "esp_gatt_common_api.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "bridge.h"
 
 static const char *TAG = "remote";
@@ -12,6 +13,25 @@ static bool bonded, opening, connected, encrypted, discovered, subscribing;
 static uint16_t conn;
 static const uint16_t reports[] = {0x34, 0x42, 0x46, 0x4a, 0x4e};
 static unsigned next_report;
+static int64_t battery_due;
+
+static void read_battery(void)
+{
+    battery_due = esp_timer_get_time() + BATTERY_REFRESH_US;
+    if (esp_ble_gattc_read_char(client, conn, BATTERY_HANDLE, ESP_GATT_AUTH_REQ_NONE) != ESP_OK) {
+        ESP_LOGW(TAG, "battery read not queued");
+    }
+}
+
+static void set_battery(const uint8_t *data, int len)
+{
+    if (len != 1 || data[0] > 100) {
+        battery_update(BATTERY_UNKNOWN);
+        return;
+    }
+    ESP_LOGI(TAG, "battery=%u%%", data[0]);
+    battery_update(data[0]);
+}
 static bool mic_wanted, mic_open, mic_pending, mic_sent;
 static unsigned mic_retries;
 static esp_ble_scan_params_t scan = {
@@ -41,6 +61,8 @@ static void subscribe(void)
 {
     if (next_report == sizeof(reports) / sizeof(reports[0])) {
         ESP_LOGI(TAG, "ready");
+        // Battery is optional. Never tear down HID or voice on a failed subscription.
+        if (esp_ble_gattc_register_for_notify(client, remote, BATTERY_HANDLE) != ESP_OK) read_battery();
         return;
     }
     if (esp_ble_gattc_register_for_notify(client, remote, reports[next_report]) != ESP_OK) {
@@ -132,6 +154,9 @@ static void notify(uint16_t handle, uint8_t *data, int len)
     if (handle == 0x34 && len == 8) {
         ESP_LOGI(TAG, "key=%02x", data[2]);
         if (!receiver_send(1, data, 8)) send_keys(data);
+        if (battery_due && esp_timer_get_time() >= battery_due && !mic_wanted) read_battery();
+    } else if (handle == BATTERY_HANDLE) {
+        set_battery(data, len);
     } else if (handle == 0x42 && len == 20 && data[0] <= 1) {
         mic_wanted = data[0] == 1;
         receiver_send(2, data, 1);
@@ -176,11 +201,16 @@ static void gatt_event(esp_gattc_cb_event_t event, esp_gatt_if_t iface, esp_ble_
         if (p->reg_for_notify.status != ESP_GATT_OK ||
             esp_ble_gattc_write_char_descr(client, conn, p->reg_for_notify.handle + 1, 2, enable,
                                            ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE) != ESP_OK) {
-            disconnect();
+            if (p->reg_for_notify.handle == BATTERY_HANDLE) read_battery();
+            else disconnect();
         }
         break;
     }
     case ESP_GATTC_WRITE_DESCR_EVT:
+        if (p->write.handle == BATTERY_CCCD) {
+            if (encrypted && conn == p->write.conn_id) read_battery();
+            break;
+        }
         if (p->write.status != ESP_GATT_OK) {
             ESP_LOGW(TAG, "subscription failed: %x", p->write.status);
             disconnect();
@@ -188,6 +218,12 @@ static void gatt_event(esp_gattc_cb_event_t event, esp_gatt_if_t iface, esp_ble_
         }
         next_report++;
         subscribe();
+        break;
+    case ESP_GATTC_READ_CHAR_EVT:
+        if (encrypted && conn == p->read.conn_id && p->read.handle == BATTERY_HANDLE) {
+            if (p->read.status == ESP_GATT_OK) set_battery(p->read.value, p->read.value_len);
+            else battery_update(BATTERY_UNKNOWN);
+        }
         break;
     case ESP_GATTC_WRITE_CHAR_EVT:
         mic_pending = false;
@@ -207,6 +243,8 @@ static void gatt_event(esp_gattc_cb_event_t event, esp_gatt_if_t iface, esp_ble_
         break;
     case ESP_GATTC_DISCONNECT_EVT:
         ESP_LOGI(TAG, "disconnected reason=%x", p->disconnect.reason);
+        battery_due = 0;
+        battery_update(BATTERY_UNKNOWN);
         receiver_send(1, (uint8_t[8]){0}, 8);
         if (mic_wanted) receiver_send(2, (uint8_t[1]){0}, 1);
         send_keys((uint8_t[8]){0});

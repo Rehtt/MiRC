@@ -6,6 +6,7 @@
  *   0x03 + N×60      N raw audio frames (status, H2, mSBC), as many as fit the ATT MTU (4 at MTU 247)
  *   0x04             keyboard takeover acknowledged over the notification path
  *   0x05 + id,status persistent HID mapping write result
+ *   0x06 + 1 byte    remote battery percentage or 0xff if unavailable
  *
  * Audio is dropped when the stack has no buffer. Key and voice messages are queued and
  * resent before any further audio, so the receiver does not miss a key release or a voice end.
@@ -15,6 +16,7 @@
 #include "host/ble_hs.h"
 #include "nimble/nimble_port.h"
 #include "hid.h"
+#include "battery.h"
 #include "hid_keymap.h"
 #include "relay.h"
 
@@ -72,6 +74,7 @@ static int access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx
     static const uint8_t released[8] = {0};
     hid_send_keys(released);
     receiver_keys = true;
+    relay_battery(hid_battery_level());
     ESP_LOGI(TAG, "接收端接管按键");
     return 0;
 }
@@ -148,6 +151,13 @@ void relay_init(void)
     if (rc == 0) rc = ble_gatts_add_svcs(services);
     if (rc != 0) ESP_LOGE(TAG, "注册自定义服务失败 rc=%d", rc);
     ble_npl_callout_init(&retry_timer, nimble_port_get_dflt_eventq(), retry, NULL);
+}
+
+void relay_battery(uint8_t level)
+{
+    if (!receiver_keys) return;
+    uint8_t packet[] = {BATTERY_MESSAGE, level};
+    send_control(packet, sizeof(packet));
 }
 
 void relay_key(const uint8_t report[8])
