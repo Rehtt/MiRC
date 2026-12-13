@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.22)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+project(mirc_hfp)
+
+# ESP-IDF cb4a55ace2 has an unmatched ')' in the external mSBC codec path.
+# Only replace the affected source in this build, never edit ESP-IDF.
+idf_component_get_property(bt_dir bt COMPONENT_DIR)
+idf_component_get_property(bt_lib bt COMPONENT_LIB)
+set(hf_source "${bt_dir}/host/bluedroid/btc/profile/std/hf_client/bta_hf_client_co.c")
+file(READ "${hf_source}" hf_code)
+set(broken "    ((((UINT16)(((UINT8 *)(p))[0])) | (((UINT16)(((UINT8 *)(p))[1])) << 8)) &")
+string(REPLACE "${broken}" "    (((((UINT16)(((UINT8 *)(p))[0])) | (((UINT16)(((UINT8 *)(p))[1])) << 8)) &" fixed "${hf_code}")
+if(NOT fixed STREQUAL hf_code)
+    set(copy "${CMAKE_CURRENT_BINARY_DIR}/bta_hf_client_co.c")
+    file(CONFIGURE OUTPUT "${copy}" CONTENT "${fixed}" @ONLY)
+    get_target_property(sources ${bt_lib} SOURCES)
+    list(FILTER sources EXCLUDE REGEX "/bta_hf_client_co[.]c$")
+    set_property(TARGET ${bt_lib} PROPERTY SOURCES "${sources};${copy}")
+endif()

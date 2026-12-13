@@ -2,6 +2,7 @@
 .claude/
 
 mac/build/
+/dist/
 
 android/build/
 *.apk
@@ -12,3 +13,7 @@ esp32/build-*/
 esp32/.cache/
 esp32/sdkconfig
 esp32/sdkconfig.old
+
+esp32/hfp/build/
+esp32/hfp/sdkconfig
+esp32/hfp/sdkconfig.old

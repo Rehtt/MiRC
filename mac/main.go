@@ -1,6 +1,6 @@
-// MiRC receiver: a menu bar app that takes the Xiaomi remote's keys and voice
-// from Android over Wi-Fi or MiRC Relay over BLE. Keys become macOS key events; voice is
-// decoded for BlackHole 2ch, DeepSeek or macOS dictation.
+// MiRC Receiver accepts Xiaomi remote input from MiRC HFP over classic Bluetooth,
+// MiRC Relay over BLE, or Android over Wi-Fi. It maps keys to macOS events and
+// decodes voice for BlackHole 2ch, DeepSeek or macOS dictation.
 package main
 
 import (
@@ -87,11 +87,18 @@ func trayIcon(filled bool) []byte {
 
 func main() {
 	device := flag.String("device", "BlackHole", "输出设备名称包含的文字")
+	hfpOnly := flag.Bool("hfp-only", false, "只接管原版 ESP32 的 MiRC HFP，不监听 TCP")
 	dryKeys := flag.Bool("dry-keys", false, "只记录按键，不发送到系统（测试用）")
 	bleOnly := flag.Bool("ble-only", false, "只接收 MiRC Relay 蓝牙数据，不监听 TCP")
 	logFlag := flag.String("log", "", "日志等级 quiet、info 或 debug，覆盖菜单里的设置")
 	flag.Parse()
-	if *bleOnly || relayEnabled() {
+	if *bleOnly && *hfpOnly {
+		log.Fatal("不可同时启用 -ble-only 和 -hfp-only")
+	}
+	localOnly := *bleOnly || *hfpOnly
+	if *hfpOnly || (!*bleOnly && hfpEnabled()) {
+		startHFP()
+	} else if *bleOnly || relayEnabled() {
 		startRelay()
 	}
 	setLogLevel(loadLogLevel())
@@ -107,7 +114,7 @@ func main() {
 	}
 
 	var token string
-	if !*bleOnly {
+	if !localOnly {
 		var err error
 		token, err = loadToken()
 		if err != nil {
@@ -152,10 +159,24 @@ func main() {
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(func() {
 		stateItem := &mygo.MenuItem{ID: "state", Label: "等待连接", Disabled: true}
-		relayItem := &mygo.MenuItem{Label: "启用 MiRC Relay 蓝牙中继", Type: mygo.MenuItemCheckbox,
-			Checked: relayEnabled(),
+		var relayItem, hfpItem *mygo.MenuItem
+		relayItem = &mygo.MenuItem{Label: "启用 MiRC Relay 蓝牙中继", Type: mygo.MenuItemCheckbox,
+			Checked: relayEnabled() && !hfpEnabled(),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
+				if it.IsChecked() && hfpItem.IsChecked() {
+					setHFPEnabled(false)
+					hfpItem.SetChecked(false)
+				}
 				setRelayEnabled(it.IsChecked())
+			}}
+		hfpItem = &mygo.MenuItem{Label: "接管 MiRC HFP 按键和语音", Type: mygo.MenuItemCheckbox,
+			Checked: hfpEnabled(),
+			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
+				if it.IsChecked() && relayItem.IsChecked() {
+					setRelayEnabled(false)
+					relayItem.SetChecked(false)
+				}
+				setHFPEnabled(it.IsChecked())
 			}}
 		keyItem := &mygo.MenuItem{ID: "key", Label: "最近按键：无", Disabled: true}
 		voiceItem := &mygo.MenuItem{ID: "voice", Label: "最近语音：无", Disabled: true}
@@ -164,12 +185,12 @@ func main() {
 			mygo.Separator(),
 			{Label: "音频输出 " + devName, Disabled: true},
 		}
-		if !*bleOnly {
+		if !localOnly {
 			addr := strings.Join(localAddrs(), ", ")
 			if addr == "" {
 				addr = "未联网"
 			}
-			items = append(items, relayItem,
+			items = append(items, hfpItem, relayItem,
 				&mygo.MenuItem{Label: fmt.Sprintf("地址 %s:%d", addr, port), Disabled: true},
 				&mygo.MenuItem{Label: "令牌 " + token, Subtitle: "点击复制", Click: func(*mygo.MenuItem, *mygo.Window) {
 					mygo.Clipboard.WriteText(token)
@@ -268,7 +289,7 @@ func main() {
 			}
 		}
 		go srv.runASR(asr, speech, typing.typeResult)
-		if !*bleOnly {
+		if !localOnly {
 			if err := srv.listen(); err != nil {
 				log.Fatal("监听失败:", err)
 			}

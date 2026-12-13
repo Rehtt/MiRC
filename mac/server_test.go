@@ -258,7 +258,7 @@ func TestRelayBatchAndDisconnect(t *testing.T) {
 	packets <- batch
 	packets <- []byte{2, 0}
 	packets <- nil // disconnect with the direction key held
-	srv.serveRelay(packets)
+	srv.serveRelay("MiRC Relay", packets)
 	if srv.ble || srv.st.connected || !slices.Equal(keys, []bool{true, false}) {
 		t.Fatalf("disconnect did not release session and keys: %v", keys)
 	}

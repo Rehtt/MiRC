@@ -1,12 +1,12 @@
 {
   "name": "MiRC Receiver",
   "identifier": "local.mirc.receiver",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "out": "build",
   "macos": {
     "infoPlist": {
       "LSUIElement": true,
-      "NSBluetoothAlwaysUsageDescription": "从已配对的 MiRC Relay 接收遥控器按键和语音",
+      "NSBluetoothAlwaysUsageDescription": "从已配对的 MiRC HFP 或 MiRC Relay 接收遥控器按键和语音",
       "NSSpeechRecognitionUsageDescription": "把遥控器语音键说的话识别成文字并输入"
     }
   }

@@ -1,43 +1,67 @@
 # MiRC：在 Mac 上用小米蓝牙语音遥控器（第一代）
 
-把小米蓝牙语音遥控器第一代（小米盒子 4S 随附，VID `0x2717`，PID `0x32B8`）当作 Mac 的遥控器和麦克风用：
+用小米蓝牙语音遥控器第一代（小米盒子 4S 随附，VID `0x2717`，PID `0x32B8`）控制 Mac，按住语音键说话，松开静音。Mac 无法直接和这台遥控器配对，需要一块 ESP32 或一台已 root 的 Android 手机。
 
-- 遥控器按键在 Mac 上发出按键，可自定义映射，支持组合键和长按连发。
-- 语音键说话时，声音送入虚拟麦克风 BlackHole 2ch，任何软件都能选它录音。
-- 语音键也可以设成语音输入，说的话直接转成文字，输入到当前光标处。说「嘿 Siri」开头会唤起 Siri。
+## 选择方案
 
-Mac 无法直接和这台遥控器配对。推荐使用 **ESP32 蓝牙中继**，开发板选 **ESP32-C3 或 ESP32-S3**，无需手机和 Wi-Fi。也可以用已 root 的 Android 手机通过 Wi-Fi 转发。
+**首选原版 ESP32 经典蓝牙方案（MiRC HFP）。** 如果准备买开发板，选支持经典蓝牙和低功耗蓝牙（BLE）的 ESP32-WROOM-32（4 MB Flash）。Mac 配对后可以直接使用键盘、音量键和蓝牙麦克风，无需手机、Wi-Fi 或接收端。需要自定义按键或语音转文字时，再用 [MiRC Receiver](#mac-接收端) 接管即可。
 
-```
-遥控器 ──蓝牙──> ESP32（MiRC Relay） ──蓝牙──> Mac（MiRC Receiver）
-遥控器 ──蓝牙──> Android 手机（MiRC Bridge） ──Wi-Fi TCP 47800──> Mac（MiRC Receiver）
-```
+三种方案都通过 BLE 连接遥控器，区别在于如何把按键和声音送到 Mac。
+
+| 对比项 | [原版 ESP32 经典蓝牙](#原版-esp32-独立固件)（首选） | [ESP32-S3 / C3 蓝牙转发](#esp32-蓝牙中继) | [安卓应用转发](#android-转发端) |
+| --- | --- | --- | --- |
+| 固件或应用 | MiRC HFP | MiRC Relay | MiRC Bridge |
+| 连接 Mac | 经典蓝牙 | BLE | Wi-Fi 局域网（TCP） |
+| 不运行 Mac 接收端 | 默认键盘、音量键、原生麦克风 | 默认键盘、音量键 | 无法转发到 Mac |
+| 运行 Mac 接收端 | 自定义映射、语音输入，仍可使用原生麦克风 | 自定义映射、语音输入 | 自定义映射、语音输入 |
+| 录音软件选择的输入 | MiRC HFP，接管后也可选 BlackHole 2ch | BlackHole 2ch | BlackHole 2ch |
+| 验证与限制 | 已实测按键、收音和系统识别，原生麦克风偶有短暂断音 | S3 已实测按键、收音和系统识别，C3 仅通过编译 | 小米 9 已实测按键和收音，需 Magisk root 和可信局域网 |
+
+**什么时候选另外两种方案？**
+
+- **已有 S3 / C3，或更看重连续录音**　选 MiRC Relay。两款芯片都不支持经典蓝牙，无法直接提供 HFP 麦克风。优先选已实测的 S3，使用 BlackHole 2ch 录音和唤醒 Siri 均已验证。
+- **已有 root 的安卓手机，不想另买开发板**　选 MiRC Bridge。手机需要持续运行转发服务，Mac 需要运行接收端。令牌和音频在局域网内明文传输，请只在可信网络使用。
 
 ## 准备
 
-**Mac**
-- Apple 芯片的 Mac。
-- 构建需要 Xcode 命令行工具，蓝牙接收使用 cgo 和 Objective-C。
-- Homebrew：`brew install go ffmpeg blackhole-2ch`。
-
-**ESP32 蓝牙中继**
-- ESP32-S3 已通过按键和语音真机测试。ESP32-C3 已通过编译，尚未实测。原版 ESP32 转发音频会丢帧。
-- 使用 ESP-IDF 构建和烧录固件。测试使用 ESP-IDF v6.1-dev。
-
-**Android 手机（Wi-Fi 转发）**
-- 已用 Magisk root。开发时用的是小米 9，Android 9。
-- 构建 APK 需要 Android SDK 的 build-tools 35.0.0 和 platform android-34，以及 JDK。
+- **两种 ESP32 方案**都用 ESP-IDF 构建和烧录。实测版本为 v6.1-dev（`cb4a55ace2`）。先激活 ESP-IDF 环境。
+- **MiRC Receiver** 适用于 Apple 芯片的 Mac。构建需要 Xcode 命令行工具，用 Homebrew 安装依赖 `brew install go ffmpeg blackhole-2ch`。仅使用 MiRC HFP 的默认键盘和原生麦克风时可以跳过这一步。
+- **Android 转发端**需要 Magisk root、Android SDK build-tools 35.0.0、platform android-34 和 JDK。实测手机为小米 9，运行 Android 9。
 
 ## 安装
 
+### 原版 ESP32 独立固件
+
+原版 ESP32 通过经典蓝牙连接 Mac，使用 [`esp32/hfp/`](esp32/hfp/) 下的 MiRC HFP 固件。已在 ESP32-WROOM-32（4 MB Flash）上验证。S3、C3 请使用 [MiRC Relay](#esp32-蓝牙中继)。
+
+从仓库根目录执行以下命令，把串口替换为开发板的实际端口。首次烧录会更换分区表，在 4 MB 闪存后半区写入应用和配对数据。已有数据请先备份。
+
+```sh
+cd esp32/hfp
+idf.py set-target esp32 build
+idf.py -p /dev/cu.usbserial-0001 -b 115200 flash monitor
+```
+
+1. **配对遥控器**　关闭原配对手机的蓝牙，断开其他中继的电源。按住遥控器「主页＋菜单」约 3 秒，等串口显示 `remote: ready`。
+2. **连接 Mac**　在「系统设置 › 蓝牙」里连接「MiRC HFP」。之前配对过测试固件的 Mac 可能仍显示「MiRC HFP Test」，可直接沿用已有配对。重启后开发板会尝试自动连回两端。
+3. **使用按键**　方向键、确定（Return）、返回（Esc）、主页（Home）和音量键直接生效，支持长按连发。菜单和电源默认不映射。
+4. **使用麦克风**　在录音或通话软件里选择「MiRC HFP」作为输入，打开收音后按住语音键说话。麦克风使用 16 kHz 单声道 mSBC。Mac 可能自动选择同名输出，开发板不播放声音，请将输出切回扬声器或耳机。
+5. **可选的自定义映射和语音输入**　将固件和[接收端](#mac-接收端)都更新至 0.2.0，勾选「接管 MiRC HFP 按键和语音」。显示「已连接 MiRC HFP」后，在「按键映射…」中设置各键。将语音键设为「语音输入（系统识别，实时）」，按住说话，松开结束。使用拼音时请先完成组字。接管期间原生麦克风仍可用，取消勾选或退出接收端即可恢复默认键盘映射。
+
+已使用这套分区表的开发板，更新应用可在 `esp32/hfp/` 运行 `idf.py -p /dev/cu.usbserial-0001 -b 115200 app-flash`，保留配对数据。切换至其他中继时，遥控器需要重新配对。详见[协议和真机测试记录](docs/esp32-relay.md#原版-esp32-独立方案)。
+
 ### Mac 接收端
+
+使用 DMG 时，先退出旧版，安装运行依赖 `brew install ffmpeg blackhole-2ch`，再把 MiRC Receiver 拖入「应用程序」。本地构建的安装包未经过 Apple 公证。
+
+从源码构建时，在仓库根目录执行以下命令。
 
 ```sh
 cd mac && ./build.sh
 open "build/darwin-arm64/MiRC Receiver.app"
 ```
 
-首次运行时，在「系统设置 › 隐私与安全性 › 辅助功能」里允许 MiRC Receiver，否则按键发不出去。程序只有菜单栏图标，没有 Dock 图标。
+首次运行时，在「系统设置 › 隐私与安全性 › 辅助功能」里允许 MiRC Receiver，否则按键发不出去。程序只有菜单栏图标，没有 Dock 图标。原版 ESP32 的「接管 MiRC HFP 按键和语音」与 S3、C3 的「启用 MiRC Relay 蓝牙中继」互斥。仅使用原版 ESP32 且不希望监听 TCP 时，退出接收端后从 `mac/` 运行 `open "build/darwin-arm64/MiRC Receiver.app" --args -hfp-only`。
 
 ### ESP32 蓝牙中继
 
@@ -50,7 +74,7 @@ open "build/darwin-arm64/MiRC Receiver.app"
 
 以后运行 `idf.py build` 即可。更换芯片时先运行 `idf.py set-target esp32c3` 或 `idf.py set-target esp32s3`。将 `<串口>` 换成实际串口名，执行 `idf.py -p <串口> flash monitor` 烧录并查看日志。
 
-1. 关掉原配对手机的蓝牙，给烧好固件的开发板上电。首次配对时同时按住遥控器的主页和菜单键约 3 秒。
+1. 关掉原配对手机的蓝牙，给烧好固件的开发板上电。首次配对时同时按住遥控器的主页和菜单键约 3 秒。ESP32-S3 可以先与遥控器配对，再连接 Mac。
 2. 在 Mac「系统设置 › 蓝牙」里连接「MiRC Relay」。此时方向键、确定、返回、主页和音量键可以直接使用。
 3. 在打包的 MiRC Receiver 菜单栏中勾选「启用 MiRC Relay 蓝牙中继」，允许蓝牙访问。显示「已连接 MiRC Relay」后，接收端负责按键映射和语音。取消勾选或退出程序后恢复默认键盘映射。
 
@@ -59,7 +83,7 @@ open "build/darwin-arm64/MiRC Receiver.app"
 ### Android 转发端
 
 ```sh
-cd android && ./build.sh
+./android/build.sh
 ```
 
 转发端要以 priv-app 身份运行才能拿到 `BLUETOOTH_PRIVILEGED` 权限，所以通过 Magisk 模块安装：
@@ -88,11 +112,11 @@ cd android && ./build.sh
 
 1. 在手机的系统蓝牙设置里配对遥控器。MiRC Bridge 会在已配对设备里按名字找它（名字含「遥控器」「Xiaomi RC」或「Mi RC」）。
 2. 打开 Mac 上的 MiRC Receiver。菜单栏图标里能看到本机地址，点令牌一项可复制令牌。
-3. 打开手机上的 MiRC Bridge，填入 Mac 地址和令牌，点「保存并连接」。转发在前台服务里运行，熄屏后仍有效。手机重启后会自动开始转发。
+3. 打开手机上的 MiRC Bridge，填入 Mac 地址和令牌，点「保存并连接」。转发在前台服务里运行，手机重启后会自动开始转发。小米 9 已通过按键和语音转发测试。熄屏后已确认连接保持，仍需验证熄屏期间的按键和语音转发。
 
 ## 使用
 
-两种转发方式共用以下设置。要把遥控器当麦克风用，在录音软件里选「BlackHole 2ch」，按住语音键说话。
+以下设置适用于 MiRC Receiver 接管 MiRC HFP、MiRC Relay 或接收 Android 转发时。接收端直接解码遥控器音频，语音识别无需打开系统的蓝牙麦克风。通过接收端录音时，在软件中选择「BlackHole 2ch」，按住语音键说话。
 
 ### 按键映射
 
@@ -110,6 +134,8 @@ cd android && ./build.sh
 | --- | --- |
 | 语音输入（系统识别，实时） | 用 macOS 自带的语音识别，边说边出字，不需要密钥。第一次使用时要允许「语音识别」权限。 |
 | 语音输入（DeepSeek） | 松开语音键后，整段发给 DeepSeek 识别再输入。需要在设置里填 DeepSeek 密钥。 |
+
+使用系统识别时，如果简体拼音候选框还开着，请先选字或取消组字，再按语音键。组字期间直接使用语音输入可能丢字。
 
 一句话以「嘿 Siri」开头时会唤起 Siri：
 - 系统识别模式：这次按键剩下的声音改送进 BlackHole，Siri 从那里听你说。前提是系统默认输入设备设为 BlackHole 2ch。
@@ -145,7 +171,7 @@ go run . -dry-keys   # 命令行调试，只记录按键，不实际发出
 
 [docs/research.md](docs/research.md) 记录了完整的研究过程，包括 Mac 直连失败的原因、协议细节、真机测试记录、参考项目和待办事项。
 
-[docs/esp32-relay.md](docs/esp32-relay.md) 记录了 ESP32 蓝牙中继的协议、芯片选择、真机测试和待验证事项。固件在 [esp32/](esp32/)。
+[docs/esp32-relay.md](docs/esp32-relay.md) 记录了两种 ESP32 方案的协议、芯片选择、真机测试和待验证事项。
 
 ## 许可证
 

@@ -2,7 +2,18 @@
 #import "_cgo_export.h"
 
 static NSString *const preference = @"UseMiRCRelay";
-static dispatch_queue_t queue;
+static dispatch_queue_t relayQueue(void) {
+    static dispatch_once_t once;
+    static dispatch_queue_t queue;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("local.mirc.relay", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
+void enqueueHFP(NSData *packet) {
+    dispatch_async(relayQueue(), ^{
+        relayPacket((void *)packet.bytes, (int)packet.length);
+    });
+}
 
 @interface MiRCRelay : NSObject <CBCentralManagerDelegate, CBPeripheralDelegate>
 @property(strong) CBCentralManager *central;
@@ -19,7 +30,7 @@ static dispatch_queue_t queue;
     if ((self = [super init])) {
         _serviceID = [CBUUID UUIDWithString:@"E6A10001-7B3C-4F5E-9A1D-2C4B6E8F0A12"];
         _dataID = [CBUUID UUIDWithString:@"E6A10002-7B3C-4F5E-9A1D-2C4B6E8F0A12"];
-        _central = [[CBCentralManager alloc] initWithDelegate:self queue:queue];
+        _central = [[CBCentralManager alloc] initWithDelegate:self queue:relayQueue()];
     }
     return self;
 }
@@ -47,7 +58,7 @@ static dispatch_queue_t queue;
 
 - (void)retry {
     __weak MiRCRelay *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), queue, ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), relayQueue(), ^{
         [weakSelf findRelay];
     });
 }
@@ -126,7 +137,7 @@ static dispatch_queue_t queue;
     }
     uint8_t takeover = 1;
     [peer writeValue:[NSData dataWithBytes:&takeover length:1] forCharacteristic:c type:CBCharacteristicWriteWithResponse];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), queue, ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), relayQueue(), ^{
         if (self.data == c && !self.active) [self fail:@"接管确认超时，重新订阅"];
     });
 }
@@ -164,8 +175,7 @@ void startRelay(void) {
         relayError("请使用打包的 MiRC Receiver.app");
         return;
     }
-    if (!queue) queue = dispatch_queue_create("local.mirc.relay", DISPATCH_QUEUE_SERIAL);
-    dispatch_async(queue, ^{
+    dispatch_async(relayQueue(), ^{
         if (!relay) relay = [MiRCRelay new];
     });
 }
@@ -174,8 +184,8 @@ void setRelayEnabled(int enabled) {
     [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:preference];
     if (enabled) {
         startRelay();
-    } else if (queue) {
-        dispatch_async(queue, ^{
+    } else {
+        dispatch_async(relayQueue(), ^{
             [relay disconnect];
             relay = nil;
         });

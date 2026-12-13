@@ -2,8 +2,11 @@ package main
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework CoreBluetooth -framework Foundation
+#cgo LDFLAGS: -framework CoreBluetooth -framework Foundation -framework IOBluetooth
 int relayEnabled(void);
+int hfpEnabled(void);
+void runHFP(int enabled);
+void setHFPEnabled(int enabled);
 void startRelay(void);
 void setRelayEnabled(int enabled);
 */
@@ -15,8 +18,8 @@ import (
 	"unsafe"
 )
 
-// CoreBluetooth delivers these callbacks in order on a dedicated serial queue.
-// Copy NSData before returning. A nil packet marks the end of a subscription.
+// BLE and RFCOMM share a serial callback queue. Copy NSData before returning.
+// A nil packet marks the end of a Bluetooth session.
 var relayPackets = make(chan []byte, 64)
 
 //export relayPacket
@@ -35,6 +38,18 @@ func relayError(reason *C.char) {
 
 func relayEnabled() bool { return C.relayEnabled() != 0 }
 
+func hfpEnabled() bool { return C.hfpEnabled() != 0 }
+
+func startHFP() { C.runHFP(1) }
+
+func setHFPEnabled(enabled bool) {
+	if enabled {
+		C.setHFPEnabled(1)
+	} else {
+		C.setHFPEnabled(0)
+	}
+}
+
 func startRelay() { C.startRelay() }
 
 func setRelayEnabled(enabled bool) {
@@ -47,16 +62,19 @@ func setRelayEnabled(enabled bool) {
 
 func (s *server) runRelay() {
 	for {
-		// An empty packet marks the acknowledged HID takeover.
-		if packet := <-relayPackets; packet == nil || len(packet) != 0 {
-			continue
+		// BLE acknowledges with an empty packet. RFCOMM uses the wire ACK.
+		packet := <-relayPackets
+		switch {
+		case packet != nil && len(packet) == 0:
+			s.serveRelay("MiRC Relay", relayPackets)
+		case len(packet) == 1 && packet[0] == 4:
+			s.serveRelay("MiRC HFP", relayPackets)
 		}
-		s.serveRelay(relayPackets)
 	}
 }
 
-func (s *server) serveRelay(packets <-chan []byte) {
-	// The phone retries TCP automatically. Don't let it interrupt a BLE session.
+func (s *server) serveRelay(peer string, packets <-chan []byte) {
+	// The phone retries TCP automatically. Don't let it interrupt a Bluetooth session.
 	s.mu.Lock()
 	s.ble = true
 	if s.current != nil {
@@ -68,7 +86,7 @@ func (s *server) serveRelay(packets <-chan []byte) {
 	s.session.Lock()
 	defer s.session.Unlock()
 	var audio []byte
-	s.receive("MiRC Relay", func() (byte, []byte, error) {
+	s.receive(peer, func() (byte, []byte, error) {
 		for len(audio) == 0 {
 			packet := <-packets
 			if packet == nil {
