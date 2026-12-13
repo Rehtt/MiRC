@@ -1,6 +1,14 @@
 .DS_Store
 .claude/
+
+mac/build/
+
+android/build/
 *.apk
 *.idsig
-mac/build/
-android/build/
+
+esp32/build/
+esp32/build-*/
+esp32/.cache/
+esp32/sdkconfig
+esp32/sdkconfig.old

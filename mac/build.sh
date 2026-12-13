@@ -4,7 +4,7 @@
 # on every build, so macOS would forget the Accessibility grant each time.
 set -e
 cd "$(dirname "$0")"
-go tool mygo build -skip-dmg
+CGO_ENABLED=1 go tool mygo build -skip-dmg
 APP="build/darwin-arm64/MiRC Receiver.app"
 codesign --force --deep --sign - \
     -r='designated => identifier "local.mirc.receiver"' "$APP"

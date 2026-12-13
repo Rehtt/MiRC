@@ -61,6 +61,7 @@ type server struct {
 	session sync.Mutex // held by the active connection, so decoder and key state are never shared
 	mu      sync.Mutex
 	current net.Conn
+	ble     bool
 	st      status
 }
 
@@ -248,6 +249,10 @@ func (s *server) serve(c net.Conn) {
 	}
 	// The newest phone connection wins.
 	s.mu.Lock()
+	if s.ble {
+		s.mu.Unlock()
+		return
+	}
 	if s.current != nil {
 		s.current.Close()
 	}
@@ -262,8 +267,18 @@ func (s *server) serve(c net.Conn) {
 	if stale { // an even newer phone took over while we waited
 		return
 	}
-	logInfo("手机已连接 %s", c.RemoteAddr())
-	s.update(func(st *status) { st.connected, st.peer = true, c.RemoteAddr().String() })
+	s.receive(c.RemoteAddr().String(), read)
+	s.mu.Lock()
+	if s.current == c {
+		s.current = nil
+	}
+	s.mu.Unlock()
+}
+
+// Both transports own the same decoder, held keys and speech session exclusively.
+func (s *server) receive(peer string, read func() (byte, []byte, error)) {
+	logInfo("已连接 %s", peer)
+	s.update(func(st *status) { st.connected, st.peer = true, peer })
 
 	var keys keyState
 	onKey := func(u byte, down bool) {
@@ -282,16 +297,8 @@ func (s *server) serve(c net.Conn) {
 		}
 		keys.releaseAll(onKey)
 		s.out.flush()
-		s.mu.Lock()
-		mine := s.current == c
-		if mine {
-			s.current = nil
-		}
-		s.mu.Unlock()
-		if mine {
-			s.update(func(st *status) { st.connected, st.voice = false, false })
-		}
-		logInfo("手机断开 %s", c.RemoteAddr())
+		s.update(func(st *status) { st.connected, st.voice = false, false })
+		logInfo("已断开 %s", peer)
 	}()
 
 	for {

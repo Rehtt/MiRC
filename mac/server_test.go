@@ -224,3 +224,50 @@ func TestServeMacSpeech(t *testing.T) {
 		t.Error("wrong PCM or missing silence fills")
 	}
 }
+
+// BLE type bytes differ from TCP. One notification can hold several audio
+// frames, including a partial final batch before key-up.
+func TestRelayBatchAndDisconnect(t *testing.T) {
+	var speech fakeSpeech
+	var keys []bool
+	srv := server{
+		dec: testDecoder{}, out: &jitter{}, macSpeech: &speech,
+		dictate: func() dictationMode { return dictationMac },
+		notify:  func(status) {},
+		keyFn: func(u byte, down bool) {
+			if u != 0x52 {
+				t.Errorf("unexpected key %x", u)
+			}
+			keys = append(keys, down)
+		},
+	}
+	packets := make(chan []byte, 8)
+	packets <- []byte{1, 0, 0, 0x52, 0, 0, 0, 0, 0}
+	packets <- []byte{2, 1}
+	packets <- []byte{3, 1, 2} // malformed
+	batch := []byte{3}
+	for i, seq := range []byte{0x08, 0x38, 0xc8, 0xf8, 0x08} {
+		var frame [60]byte
+		frame[0], frame[1], frame[2], frame[3] = 1, seq, 0xad, byte(i+1)
+		batch = append(batch, frame[:]...)
+		if i == 3 {
+			packets <- batch
+			batch = []byte{3}
+		}
+	}
+	packets <- batch
+	packets <- []byte{2, 0}
+	packets <- nil // disconnect with the direction key held
+	srv.serveRelay(packets)
+	if srv.ble || srv.st.connected || !slices.Equal(keys, []bool{true, false}) {
+		t.Fatalf("disconnect did not release session and keys: %v", keys)
+	}
+	if len(speech.samples) != 5*frameSamples {
+		t.Fatalf("received %d samples", len(speech.samples))
+	}
+	for i, sample := range speech.samples {
+		if sample != int16(i/frameSamples+1) {
+			t.Fatalf("sample %d = %d", i, sample)
+		}
+	}
+}

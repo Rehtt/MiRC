@@ -473,3 +473,4 @@ Report 值句柄与 Report Reference 的对应（Report Reference 在值句柄�
 - 熄屏状态下按键和语音的实际转发尚未由用户确认，只验证了连接保持。
 - 语音输入待实测：DeepSeek 模式、长句改字时的退格修正、拼音输入法组字状态下的退格、识别途中断线、「嘿 Siri」唤起后 Siri 能否从 BlackHole 收音、DeepSeek 模式下 1 秒等待是否够。
 - 可选改进（未做）：mDNS 自动发现 Mac 地址，不用手填 IP。
+- [ESP32 蓝牙中继](esp32-relay.md) 已接入 MiRC Receiver，推荐 ESP32-C3 或 ESP32-S3。C3 已通过编译，S3 单实例真机验证 11 个普通按键和语音键全部到达，按住 17 秒，2244 帧全部解码，零丢失、零异常。还需实测蓝牙模式下的系统按键、BlackHole 回录和语音输入。
