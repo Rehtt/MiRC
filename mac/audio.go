@@ -170,6 +170,7 @@ var (
 	audioQueueAllocateBuffer       func(q uintptr, size uint32, buf *uintptr) int32
 	audioQueueEnqueueBuffer        func(q, buf uintptr, n uint32, desc uintptr) int32
 	audioQueueStart                func(q, t uintptr) int32
+	audioQueueDispose              func(q uintptr, immediate bool) int32
 )
 
 func loadAudio() error {
@@ -194,6 +195,7 @@ func loadAudio() error {
 	purego.RegisterLibFunc(&audioQueueAllocateBuffer, tb, "AudioQueueAllocateBuffer")
 	purego.RegisterLibFunc(&audioQueueEnqueueBuffer, tb, "AudioQueueEnqueueBuffer")
 	purego.RegisterLibFunc(&audioQueueStart, tb, "AudioQueueStart")
+	purego.RegisterLibFunc(&audioQueueDispose, tb, "AudioQueueDispose")
 	return nil
 }
 
@@ -241,7 +243,7 @@ func findOutput(want string) (uid uintptr, name string, err error) {
 			return uidRef, n, nil
 		}
 	}
-	return 0, "", fmt.Errorf("找不到名称包含 %q 的输出设备（是否已安装 BlackHole 2ch？）", want)
+	return 0, "", fmt.Errorf("找不到名称包含 %q 的输出设备", want)
 }
 
 // jitter is the buffer between the network goroutine and the audio callback.
@@ -285,11 +287,12 @@ func (j *jitter) fill(out []int16) {
 }
 
 // startOutput plays j into the named device, 20 ms per buffer, for as long as the process runs.
-func startOutput(device string, j *jitter) (string, error) {
+func startOutput(device string, j *jitter) (name string, err error) {
 	uid, name, err := findOutput(device)
 	if err != nil {
 		return "", err
 	}
+	defer cfRelease(uid)
 	format := asbd{sampleRate: sampleRate, formatID: fourCC("lpcm"), formatFlags: 4 | 8, // signed int, packed
 		bytesPerPacket: 2, framesPerPacket: 1, bytesPerFrm: 2, channels: 1, bitsPerChannel: 16}
 	cb := purego.NewCallback(func(user, queue, buf uintptr) uintptr {
@@ -303,6 +306,11 @@ func startOutput(device string, j *jitter) (string, error) {
 	if e := audioQueueNewOutput(&format, cb, 0, 0, 0, 0, &q); e != 0 {
 		return "", fmt.Errorf("AudioQueueNewOutput = %d", e)
 	}
+	defer func() {
+		if err != nil {
+			audioQueueDispose(q, true)
+		}
+	}()
 	if e := audioQueueSetProperty(q, fourCC("aqcd"), unsafe.Pointer(&uid), 8); e != 0 {
 		return "", fmt.Errorf("设置输出设备失败 %d", e)
 	}
@@ -314,7 +322,9 @@ func startOutput(device string, j *jitter) (string, error) {
 		ab := (*aqBuffer)(unsafe.Pointer(b))
 		clear(unsafe.Slice((*byte)(unsafe.Pointer(ab.data)), ab.capacity))
 		ab.size = ab.capacity
-		audioQueueEnqueueBuffer(q, b, 0, 0)
+		if e := audioQueueEnqueueBuffer(q, b, 0, 0); e != 0 {
+			return "", fmt.Errorf("AudioQueueEnqueueBuffer = %d", e)
+		}
 	}
 	if e := audioQueueStart(q, 0); e != 0 {
 		return "", fmt.Errorf("AudioQueueStart = %d", e)

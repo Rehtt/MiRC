@@ -26,7 +26,7 @@
 ## 准备
 
 - **两种 ESP32 方案**都用 ESP-IDF 构建和烧录。实测版本为 v6.1-dev（`cb4a55ace2`）。先激活 ESP-IDF 环境。
-- **MiRC Receiver** 适用于 Apple 芯片的 Mac。构建需要 Xcode 命令行工具，用 Homebrew 安装依赖 `brew install go ffmpeg blackhole-2ch`。仅使用 MiRC HFP 的默认键盘和原生麦克风时可以跳过这一步。
+- **MiRC Receiver** 适用于 Apple 芯片的 Mac。构建需要 Xcode 命令行工具，用 Homebrew 安装依赖 `brew install go ffmpeg`。仅使用 MiRC HFP 的默认键盘和原生麦克风时可以跳过这一步。
 - **Android 转发端**需要 Magisk root、Android SDK build-tools 35.0.0、platform android-34 和 JDK。实测手机为小米 9，运行 Android 9。
 
 ## 安装
@@ -53,7 +53,11 @@ idf.py -p /dev/cu.usbserial-0001 -b 115200 flash monitor
 
 ### Mac 接收端
 
-使用 DMG 时，先退出旧版，安装运行依赖 `brew install ffmpeg blackhole-2ch`，再把 MiRC Receiver 拖入「应用程序」。本地构建的安装包未经过 Apple 公证。
+使用 DMG 时，先退出旧版，安装运行依赖 `brew install ffmpeg`，再把 MiRC Receiver 拖入「应用程序」。本地构建的安装包未经过 Apple 公证。
+
+从 0.4.1 起，**BlackHole 是可选依赖**。按键映射、写入 ESP32、查看电量、系统识别和 DeepSeek 语音输入都可以单独使用。原版 ESP32 的原生麦克风直接在录音软件中选择「MiRC HFP」即可。
+
+仅在需要把遥控器声音转给其他应用作为虚拟麦克风时，运行 `brew install blackhole-2ch` 并重启接收端。菜单显示「音频转发至 BlackHole 2ch」后，在录音软件中选择同名输入设备。找不到或无法打开设备时，菜单显示「音频转发未启用」，接收端不会改用扬声器播放。
 
 从源码构建时，在仓库根目录执行以下命令。
 
@@ -121,7 +125,7 @@ open "build/darwin-arm64/MiRC Receiver.app"
 
 ## 使用
 
-以下设置适用于 MiRC Receiver 接管 MiRC HFP、MiRC Relay 或接收 Android 转发时。接收端直接解码遥控器音频，语音识别无需打开系统的蓝牙麦克风。通过接收端录音时，在软件中选择「BlackHole 2ch」，按住语音键说话。
+以下设置适用于 MiRC Receiver 接管 MiRC HFP、MiRC Relay 或接收 Android 转发时。接收端直接解码遥控器音频，语音识别无需打开系统的蓝牙麦克风。
 
 ### 按键映射
 
@@ -155,7 +159,7 @@ open "build/darwin-arm64/MiRC Receiver.app"
 使用系统识别时，如果简体拼音候选框还开着，请先选字或取消组字，再按语音键。组字期间直接使用语音输入可能丢字。
 
 一句话以「嘿 Siri」开头时会唤起 Siri：
-- 系统识别模式：这次按键剩下的声音改送进 BlackHole，Siri 从那里听你说。前提是系统默认输入设备设为 BlackHole 2ch。
+- 系统识别模式：唤醒后由 Siri 使用系统麦克风收音。使用原版 ESP32 时可将系统输入设为 MiRC HFP。使用虚拟麦克风时，将系统输入设为 BlackHole 2ch，接收端会把这次按键剩下的声音转给它。
 - DeepSeek 模式：把「嘿 Siri」后面的话打进 Siri 的输入框，再按回车。
 
 ## 文件位置

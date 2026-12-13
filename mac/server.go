@@ -52,7 +52,7 @@ type audioDecoder interface {
 type server struct {
 	token     string
 	dec       audioDecoder
-	out       *jitter
+	out       *jitter // nil when audio forwarding is unavailable or disabled
 	dictate   func() dictationMode
 	macSpeech speechSession
 	onSpeech  func([]int16)
@@ -170,15 +170,16 @@ func (v *voiceStream) setActive(on bool) {
 func (v *voiceStream) push(samples []int16) {
 	switch v.mode {
 	case dictationMac:
-		if v.mac.toMic() {
-			v.s.out.push(samples)
-		} else {
+		if !v.mac.toMic() {
 			v.mac.add(samples)
+			return
 		}
 	case dictationDeepSeek:
 		n := min(len(samples), 120*sampleRate-len(v.speech))
 		v.speech = append(v.speech, samples[:n]...)
-	default:
+		return
+	}
+	if v.s.out != nil {
 		v.s.out.push(samples)
 	}
 }
@@ -297,7 +298,9 @@ func (s *server) receive(peer string, read func() (byte, []byte, error)) {
 			voice.mac.cancel()
 		}
 		keys.releaseAll(onKey)
-		s.out.flush()
+		if s.out != nil {
+			s.out.flush()
+		}
 		s.update(func(st *status) { st.connected, st.voice, st.battery = false, false, -1 })
 		logInfo("已断开 %s", peer)
 	}()

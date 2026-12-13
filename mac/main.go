@@ -86,7 +86,7 @@ func trayIcon(filled bool) []byte {
 }
 
 func main() {
-	device := flag.String("device", "BlackHole", "输出设备名称包含的文字")
+	device := flag.String("device", "BlackHole", "音频转发设备名称包含的文字，留空关闭转发")
 	hfpOnly := flag.Bool("hfp-only", false, "只接管原版 ESP32 的 MiRC HFP，不监听 TCP")
 	dryKeys := flag.Bool("dry-keys", false, "只记录按键，不发送到系统（测试用）")
 	bleOnly := flag.Bool("ble-only", false, "只接收 MiRC Relay 蓝牙数据，不监听 TCP")
@@ -130,13 +130,19 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	out := &jitter{}
-	devName, err := startOutput(*device, out)
-	if err != nil {
-		log.Fatal(err)
+	var out *jitter
+	outputLabel := "音频转发未启用"
+	if name := strings.TrimSpace(*device); name != "" {
+		buffer := &jitter{}
+		if devName, err := startOutput(name, buffer); err != nil {
+			logInfo("跳过音频转发：%v", err)
+		} else {
+			out = buffer
+			outputLabel = "音频转发至 " + devName
+		}
 	}
 	trusted := axIsProcessTrusted()
-	logInfo("音频输出 %s，辅助功能权限 %v", devName, trusted)
+	logInfo("%s，辅助功能权限 %v", outputLabel, trusted)
 
 	current, err := loadKeymap()
 	if err != nil {
@@ -184,7 +190,7 @@ func main() {
 		items := []*mygo.MenuItem{
 			stateItem, batteryItem, keyItem, voiceItem,
 			mygo.Separator(),
-			{Label: "音频输出 " + devName, Disabled: true},
+			{Label: outputLabel, Disabled: true},
 		}
 		if !localOnly {
 			addr := strings.Join(localAddrs(), ", ")

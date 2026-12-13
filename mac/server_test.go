@@ -150,6 +150,39 @@ func (f *fakeSpeech) add(pcm []int16) {
 func (f *fakeSpeech) end()    { f.calls = append(f.calls, "end") }
 func (f *fakeSpeech) cancel() { f.calls = append(f.calls, "cancel") }
 
+func TestVoiceWithoutAudioOutput(t *testing.T) {
+	var speech fakeSpeech
+	var submitted []int16
+	mode := dictationNone
+	srv := server{
+		dec: testDecoder{}, macSpeech: &speech, notify: func(status) {},
+		dictate:  func() dictationMode { return mode },
+		onSpeech: func(pcm []int16) { submitted = pcm },
+	}
+	// A missing virtual microphone must not affect either recognition path.
+	v := voiceStream{s: &srv}
+	v.setActive(true)
+	v.push([]int16{1})
+	v.setActive(false)
+	mode = dictationMac
+	v.setActive(true)
+	v.push([]int16{2})
+	speech.mic = true // Siri takes over the system microphone.
+	v.push([]int16{3})
+	v.setActive(false)
+	if !slices.Equal(speech.samples, []int16{2}) {
+		t.Fatalf("system recognition received %v", speech.samples)
+	}
+	mode = dictationDeepSeek
+	v.setActive(true)
+	pcm := slices.Repeat([]int16{4}, sampleRate/2)
+	v.push(pcm)
+	v.setActive(false)
+	if !slices.Equal(submitted, pcm) {
+		t.Fatal("missing speech samples without an output device")
+	}
+}
+
 func TestMacSpeechMicRouting(t *testing.T) {
 	var fake fakeSpeech
 	out := &jitter{}
@@ -230,7 +263,7 @@ func TestServeMacSpeech(t *testing.T) {
 func TestRemoteBattery(t *testing.T) {
 	for _, peer := range []string{"MiRC Relay", "MiRC HFP"} {
 		var levels []int
-		srv := server{out: &jitter{}, notify: func(st status) {
+		srv := server{notify: func(st status) {
 			levels = append(levels, st.battery)
 		}}
 		packets := make(chan []byte, 8)
