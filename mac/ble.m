@@ -170,6 +170,15 @@ int relayEnabled(void) {
 
 static MiRCRelay *relay;
 
+void writeRelayMap(void *data, int size) {
+    NSData *packet = [NSData dataWithBytes:data length:size];
+    dispatch_async(relayQueue(), ^{
+        if (relay.active) {
+            [relay.peer writeValue:packet forCharacteristic:relay.data type:CBCharacteristicWriteWithResponse];
+        }
+    });
+}
+
 void startRelay(void) {
     if (![[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSBluetoothAlwaysUsageDescription"]) {
         relayError("请使用打包的 MiRC Receiver.app");

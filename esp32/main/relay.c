@@ -5,6 +5,7 @@
  *   0x02 + 1 byte    voice key, 01 start / 00 end
  *   0x03 + N×60      N raw audio frames (status, H2, mSBC), as many as fit the ATT MTU (4 at MTU 247)
  *   0x04             keyboard takeover acknowledged over the notification path
+ *   0x05 + id,status persistent HID mapping write result
  *
  * Audio is dropped when the stack has no buffer. Key and voice messages are queued and
  * resent before any further audio, so the receiver does not miss a key release or a voice end.
@@ -14,6 +15,7 @@
 #include "host/ble_hs.h"
 #include "nimble/nimble_port.h"
 #include "hid.h"
+#include "hid_keymap.h"
 #include "relay.h"
 
 static const char *TAG = "mirc-relay";
@@ -41,12 +43,26 @@ static uint8_t pending_len[MAX_PENDING];
 static int pending_n;
 static struct ble_npl_callout retry_timer; /* runs in the host task, like everything else here */
 static bool send(const uint8_t *p, int n);
+static void send_control(const uint8_t *p, int n);
 
 static int access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     /* A saved CCCD can be restored before the receiver even starts. Only an
      * explicit write from the subscribed app should silence the HID keyboard. */
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR || conn != sub_conn) return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+    if (receiver_keys && OS_MBUF_PKTLEN(ctxt->om) == HID_MAP_SIZE) {
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(conn, &desc) != 0 || !desc.sec_state.bonded || !desc.sec_state.encrypted) {
+            return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+        }
+        uint8_t request[HID_MAP_SIZE];
+        if (os_mbuf_copydata(ctxt->om, 0, sizeof(request), request) != 0 || request[0] != HID_MAP_WRITE) {
+            return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+        }
+        uint8_t result[] = {HID_MAP_WRITE, request[1], hid_keymap_write(request)};
+        send_control(result, sizeof(result));
+        return 0;
+    }
     uint8_t mode;
     if (OS_MBUF_PKTLEN(ctxt->om) != 1 || os_mbuf_copydata(ctxt->om, 0, 1, &mode) != 0 || mode != 1) {
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;

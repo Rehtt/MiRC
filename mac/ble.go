@@ -9,6 +9,8 @@ void runHFP(int enabled);
 void setHFPEnabled(int enabled);
 void startRelay(void);
 void setRelayEnabled(int enabled);
+void writeRelayMap(void *data, int size);
+void writeHFPMap(void *data, int size);
 */
 import "C"
 
@@ -25,10 +27,30 @@ var relayPackets = make(chan []byte, 64)
 //export relayPacket
 func relayPacket(data unsafe.Pointer, size C.int) {
 	if data == nil {
+		board.connect("")
 		relayPackets <- nil
 		return
 	}
-	relayPackets <- C.GoBytes(data, size)
+	packet := C.GoBytes(data, size)
+	switch {
+	case len(packet) == 0:
+		board.connect("MiRC Relay")
+	case len(packet) == 1 && packet[0] == 4:
+		board.connect("MiRC HFP")
+	case len(packet) == 3 && packet[0] == hidMapWrite:
+		board.ack(packet[1], packet[2])
+		return
+	}
+	relayPackets <- packet
+}
+
+func sendHIDMap(peer string, packet []byte) {
+	if peer == "MiRC HFP" {
+		frame := append([]byte{byte(len(packet))}, packet...)
+		C.writeHFPMap(unsafe.Pointer(&frame[0]), C.int(len(frame)))
+	} else {
+		C.writeRelayMap(unsafe.Pointer(&packet[0]), C.int(len(packet)))
+	}
 }
 
 //export relayError

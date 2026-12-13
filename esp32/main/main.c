@@ -21,6 +21,7 @@
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
 #include "hid.h"
+#include "hid_keymap.h"
 #include "relay.h"
 
 static const char *TAG = "mirc";
@@ -540,6 +541,7 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    hid_keymap_load();
     ESP_ERROR_CHECK(nimble_port_init());
 
     ble_hs_cfg.reset_cb = on_reset;

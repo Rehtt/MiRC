@@ -8,6 +8,7 @@ void enqueueHFP(NSData *packet);
 @interface MiRCHFP : NSObject <IOBluetoothRFCOMMChannelDelegate>
 @property(strong) IOBluetoothRFCOMMChannel *channel;
 @property(strong) NSMutableData *buffer;
+@property(strong) NSData *outgoing;
 @property(strong) NSTimer *timer;
 @property BOOL active;
 @property int waiting;
@@ -20,6 +21,7 @@ void enqueueHFP(NSData *packet);
     [channel setDelegate:nil];
     [channel closeChannel];
     _buffer = nil;
+    _outgoing = nil;
     if (_active) enqueueHFP(nil);
     _active = NO;
 }
@@ -57,6 +59,12 @@ void enqueueHFP(NSData *packet);
     if (channel == _channel) [self disconnect];
 }
 
+- (void)rfcommChannelWriteComplete:(IOBluetoothRFCOMMChannel *)channel refcon:(void *)refcon status:(IOReturn)status {
+    if (channel != _channel || !refcon) return;
+    _outgoing = nil;
+    if (status != kIOReturnSuccess) [self disconnect];
+}
+
 - (void)rfcommChannelData:(IOBluetoothRFCOMMChannel *)channel data:(void *)data length:(size_t)len {
     if (channel != _channel) return;
     [_buffer appendBytes:data length:len];
@@ -70,7 +78,7 @@ void enqueueHFP(NSData *packet);
                 return;
             }
             _active = YES;
-        } else if (!n || p[1] < 1 || p[1] > 3) {
+        } else if (!n || p[1] < 1 || (p[1] > 3 && !(p[1] == 5 && n == 3))) {
             [self disconnect];
             return;
         }
@@ -81,6 +89,20 @@ void enqueueHFP(NSData *packet);
 @end
 
 static MiRCHFP *receiver;
+
+void writeHFPMap(void *data, int size) {
+    NSData *frame = [NSData dataWithBytes:data length:size];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!receiver.active || receiver.outgoing) return;
+        // Keep the buffer alive until IOBluetooth completes the asynchronous write.
+        receiver.outgoing = frame;
+        if ([receiver.channel writeAsync:(void *)frame.bytes length:frame.length
+                                  refcon:(__bridge void *)frame] != kIOReturnSuccess) {
+            [receiver disconnect];
+        }
+    });
+}
+
 int hfpEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"UseMiRCHFP"];
 }

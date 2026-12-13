@@ -62,7 +62,7 @@ void send_keys(const uint8_t keys[8])
         esp_timer_stop(key_timer);
         memcpy(held_keys, kb, sizeof(kb));
         report(1, keyboard, kb, sizeof(kb));
-        if (mic_active && kb[2]) {
+        if (mic_active && kb[2] && !kb[0]) {
             key_down_at = esp_timer_get_time();
             esp_timer_start_once(key_timer, 80000);
         }
@@ -153,6 +153,7 @@ static void gap_event(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *p)
 void app_main(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init());
+    hid_keymap_load();
     // Keep this dual-mode device distinct from the same board running the BLE relay.
     uint8_t base[6];
     ESP_ERROR_CHECK(esp_efuse_mac_get_default(base));

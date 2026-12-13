@@ -5,6 +5,7 @@
 #include "esp_spp_api.h"
 #include "esp_log.h"
 #include "bridge.h"
+#include "hid_keymap.h"
 
 #define RECEIVER_CHANNEL 17
 static const char *TAG = "receiver";
@@ -14,12 +15,14 @@ static bool opened, active, busy, congested;
 static size_t matched, pending;
 static uint8_t buffer[4 * ESP_SPP_MAX_MTU];
 static unsigned audio_frames, audio_dropped;
+static uint8_t request[1 + HID_MAP_SIZE]; // RFCOMM length prefix + command
+static size_t received;
 
 static void close_receiver(void)
 {
     active = false;
     opened = false;
-    pending = matched = 0;
+    pending = matched = received = 0;
     busy = congested = false;
 }
 
@@ -99,14 +102,29 @@ static void spp_event(esp_spp_cb_event_t event, esp_spp_cb_param_t *p)
     case ESP_SPP_DATA_IND_EVT:
         if (!opened || p->data_ind.handle != channel) break;
         for (int i = 0; i < p->data_ind.len; i++) {
-            if (active || p->data_ind.data[i] != hello[matched++]) {
+            uint8_t byte = p->data_ind.data[i];
+            if (active) {
+                if (!received && byte != HID_MAP_SIZE) {
+                    abort_receiver();
+                    break;
+                }
+                request[received++] = byte;
+                if (received == sizeof(request)) {
+                    received = 0;
+                    uint8_t result[] = {request[2], hid_keymap_write(request + 1)};
+                    if (!receiver_send(HID_MAP_WRITE, result, sizeof(result))) break;
+                }
+                continue;
+            }
+            if (byte != hello[matched++]) {
                 abort_receiver();
                 break;
             }
             if (matched == sizeof(hello) - 1) {
                 send_keys((uint8_t[8]){0}); // Release HID before acknowledging takeover.
                 active = true;
-                if (receiver_send(4, NULL, 0)) ESP_LOGI(TAG, "receiver active");
+                if (!receiver_send(4, NULL, 0)) break;
+                ESP_LOGI(TAG, "receiver active");
             }
         }
         break;

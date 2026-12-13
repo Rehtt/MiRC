@@ -18,11 +18,12 @@ type settingsRow struct {
 }
 
 type settings struct {
-	win    *mygo.Window
-	rows   []*settingsRow
-	status *ui.Signal[string]
-	key    *ui.Signal[string]
-	apply  func(keymap, string)
+	win     *mygo.Window
+	rows    []*settingsRow
+	status  *ui.Signal[string]
+	key     *ui.Signal[string]
+	apply   func(keymap, string)
+	writing bool
 
 	live    bool       // a real window, not a test: recording may touch the app menu
 	menu    *mygo.Menu // the app menu, while recording took it away
@@ -76,9 +77,6 @@ func (st *settings) collect() (keymap, string) {
 	for _, r := range st.rows {
 		p, _ := presetByLabel(r.action.Peek())
 		b := binding{Action: p.id}
-		if p.id == actionDictate && strings.TrimSpace(st.key.Peek()) == "" {
-			return nil, "语音：请填写 DeepSeek 密钥"
-		}
 		if p.id == actionKey {
 			b.Shortcut = r.single.Peek()
 			if b.Shortcut == "" {
@@ -105,7 +103,7 @@ var (
 func (st *settings) view() {
 	ui.Column().Style(pageStyle).Children(func() {
 		ui.Text("按键映射").Style(titleStyle)
-		ui.Text("为遥控器的每个键选择 Mac 上的动作。「自定义按键」点一下再按任意键，可带 ⌘ ⌥ ⌃ ⇧，只按修饰键则是按住该键（Esc、Tab 请用预设）。按住时，不带 ⌘⌥⌃ 的键和音量键按系统键盘设置连发，带 ⌘⌥⌃ 的不连发。语音输入不进虚拟麦克风。系统识别会实时输入，首次使用需允许「语音识别」权限。DeepSeek 在松开语音键后输入。").Style(hintStyle)
+		ui.Text("「自定义按键」可录制单键、组合键或单独按住 ⌘ ⌥ ⌃ ⇧。Esc、Tab 请用预设。\n「保存」更新 Mac 映射。「写入 ESP32」更新板上键位，停止接管后生效。语音输入和密钥仅在 Mac 使用，板上对应键不发送按键。").Style(hintStyle)
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 			ui.Box().Style(gridStyle).Children(func() {
 				for _, r := range st.rows {
@@ -128,9 +126,10 @@ func (st *settings) view() {
 		ui.Row().Style(barStyle).Children(func() {
 			ui.Button("恢复默认").OnClick(func() {
 				st.fill(defaultKeymap())
-				st.status.Set("已恢复默认，点击保存生效")
+				st.status.Set("已载入默认键位，请保存或写入")
 			})
 			ui.Text(st.status).Style(hintStyle, s.Grow(1))
+			ui.Button("写入 ESP32").OnClick(st.writeBoard)
 			ui.PrimaryButton("保存").OnClick(st.save)
 		})
 	})
@@ -152,6 +151,31 @@ func (st *settings) recording(on bool) {
 	}
 }
 
+func (st *settings) writeBoard() {
+	if st.writing {
+		return
+	}
+	m, problem := st.collect()
+	if problem != "" {
+		st.status.Set(problem)
+		return
+	}
+	st.writing = true
+	st.status.Set("正在写入 ESP32…")
+	go func() {
+		err := board.write(m, sendHIDMap)
+		mygo.RunOnMain(func() {
+			st.writing = false
+			if err != nil {
+				st.status.Set(err.Error())
+				return
+			}
+			st.status.Set("已写入 ESP32，停止接管后生效")
+			logInfo("已写入 ESP32 HID 映射")
+		})
+	}()
+}
+
 func (st *settings) save() {
 	m, problem := st.collect()
 	if problem != "" {
@@ -159,6 +183,10 @@ func (st *settings) save() {
 		return
 	}
 	key := strings.TrimSpace(st.key.Peek())
+	if m["语音"].Action == actionDictate && key == "" {
+		st.status.Set("语音：请填写 DeepSeek 密钥")
+		return
+	}
 	previousKey, err := loadDeepSeekKey()
 	if err != nil {
 		st.status.Set("读取密钥失败：" + err.Error())
@@ -179,7 +207,7 @@ func (st *settings) save() {
 		return
 	}
 	st.apply(m, key)
-	st.status.Set("已保存并生效")
+	st.status.Set("已保存到 Mac 并生效")
 	logInfo("按键映射已保存")
 }
 

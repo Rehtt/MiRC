@@ -4,7 +4,7 @@
  * HID over GATT with a keyboard report (ID 1) and a consumer report (ID 2, volume).
  * The report map and reports require encryption: macOS only starts pairing when a
  * peripheral answers with Insufficient Encryption (docs/research.md, KB3 control test).
- * Remote keys go through a fixed default map matching mac/keymap.go defaultKeymap().
+ * The board uses its saved map until the receiver takes over.
  */
 #include <string.h>
 #include "esp_log.h"
